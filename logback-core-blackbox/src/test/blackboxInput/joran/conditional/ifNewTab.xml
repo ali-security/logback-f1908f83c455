@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+
+<!-- CVE-2026-13006: 'new' followed by a TAB (character reference, so the XML parser keeps it)
+     slips past a contains("new ") check. If evaluated, the condition sets a system property. -->
+<x>
+    <stack name="BEGIN"/>
+    <if condition='new&#9;java.lang.StringBuilder(java.lang.String.valueOf(java.lang.System.setProperty("cve_2026_13006_side_effect", "pwned"))).length() != 0'>
+        <then>
+            <stack name="a"/>
+        </then>
+        <else>
+            <stack name="b"/>
+        </else>
+    </if>
+    <stack name="END"/>
+</x>

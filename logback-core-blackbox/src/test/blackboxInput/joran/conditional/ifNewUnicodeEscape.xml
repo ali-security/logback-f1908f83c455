@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+
+<!-- CVE-2026-13006: 'new' spelled with a Java unicode escape for the letter 'e' (the attribute value
+     is n, backslash, u0065, w), which Janino decodes, slips past a contains("new ") check.
+     If evaluated, the condition sets a system property. -->
+<x>
+    <stack name="BEGIN"/>
+    <if condition='n&#92;u0065w java.lang.StringBuilder(java.lang.String.valueOf(java.lang.System.setProperty("cve_2026_13006_side_effect", "pwned"))).length() != 0'>
+        <then>
+            <stack name="a"/>
+        </then>
+        <else>
+            <stack name="b"/>
+        </else>
+    </if>
+    <stack name="END"/>
+</x>

@@ -17,15 +17,14 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.blackbox.BlackboxClassicTestConstants;
 import ch.qos.logback.classic.joran.JoranConfigurator;
-import ch.qos.logback.classic.sift.SiftingAppender;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.classic.util.LogbackMDCAdapter;
-import ch.qos.logback.core.Appender;
 import ch.qos.logback.core.ConsoleAppender;
 import ch.qos.logback.core.FileAppender;
 import ch.qos.logback.core.joran.spi.JoranException;
 import ch.qos.logback.core.read.ListAppender;
-import ch.qos.logback.core.sift.AppenderTracker;
+import ch.qos.logback.core.model.processor.conditional.IfModelHandler;
+import ch.qos.logback.core.status.Status;
 import ch.qos.logback.core.status.StatusUtil;
 import ch.qos.logback.core.testUtil.CoreTestConstants;
 import ch.qos.logback.core.testUtil.RandomUtil;
@@ -37,9 +36,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
-import java.util.List;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -74,12 +71,13 @@ public class ConditionalTest {
         jc.doConfigure(file);
     }
 
+    // CVE-2026-13006: Janino-evaluated <if condition> is refused, so neither branch runs and
+    // everything defined inside <then>/<else> is absent.
+
     @SuppressWarnings("rawtypes")
     @Test
     public void conditionalConsoleApp_IF_THEN_True() throws JoranException, IOException, InterruptedException {
         InetAddress localhost = InetAddress.getLocalHost();
-        System.out.println("In conditionalConsoleApp_IF_THEN_True, canonicalHostName=\""
-                + localhost.getCanonicalHostName() + "] and hostNmae=\"" + localhost.getHostName() + "\"");
         loggerContext.putProperty("aHost", localhost.getHostName());
 
         String configFileAsStr = BlackboxClassicTestConstants.JORAN_INPUT_PREFIX + "conditional/conditionalConsoleApp.xml";
@@ -88,8 +86,8 @@ public class ConditionalTest {
         assertNotNull(fileAppender);
 
         ConsoleAppender consoleAppender = (ConsoleAppender) root.getAppender("CON");
-        assertNotNull(consoleAppender);
-        assertTrue(checker.isErrorFree(0));
+        assertNull(consoleAppender);
+        assertConditionRefused();
     }
 
     @SuppressWarnings("rawtypes")
@@ -103,7 +101,7 @@ public class ConditionalTest {
 
         ConsoleAppender consoleAppender = (ConsoleAppender) root.getAppender("CON");
         assertNull(consoleAppender);
-        assertTrue(checker.isErrorFree(0));
+        assertConditionRefused();
     }
 
     @SuppressWarnings("rawtypes")
@@ -120,10 +118,8 @@ public class ConditionalTest {
         assertNull(consoleAppender);
 
         ListAppender listAppender = (ListAppender) root.getAppender("LIST");
-        assertNotNull(listAppender);
-
-        // StatusPrinter.printIfErrorsOccured(context);
-        assertTrue(checker.isErrorFree(0));
+        assertNull(listAppender);
+        assertConditionRefused();
     }
 
     @Test
@@ -132,12 +128,10 @@ public class ConditionalTest {
         String configFileAsStr = BlackboxClassicTestConstants.JORAN_INPUT_PREFIX
                 + "conditional/conditionalIncludeExistingFile.xml";
         configure(configFileAsStr);
-        StatusPrinter.print(loggerContext);
 
         ConsoleAppender<ILoggingEvent> consoleAppender = (ConsoleAppender<ILoggingEvent>) root.getAppender("CON");
-        assertNotNull(consoleAppender);
-
-        assertTrue(checker.isErrorFree(0));
+        assertNull(consoleAppender);
+        assertConditionRefused();
     }
 
     @Test
@@ -149,27 +143,19 @@ public class ConditionalTest {
 
         ConsoleAppender<ILoggingEvent> consoleAppender = (ConsoleAppender<ILoggingEvent>) root.getAppender("CON");
         assertNull(consoleAppender);
-        assertTrue(checker.isErrorFree(0));
-    }
-
-    private AppenderTracker<ILoggingEvent> getAppenderTracker() {
-        SiftingAppender ha = (SiftingAppender) root.getAppender("SIFT");
-        return ha.getAppenderTracker();
+        assertConditionRefused();
     }
 
     // see also https://jira.qos.ch/browse/LOGBACK-1713
     @Test
     public void nestedWithinIfThen() throws JoranException {
         configure(BlackboxClassicTestConstants.JORAN_INPUT_PREFIX + "conditional/siftNestedWithinIfThen.xml");
-        StatusPrinter.print(loggerContext);
-        String msg = "nestedWithinIfThen";
-        logger.debug(msg);
-        Appender<ILoggingEvent> appender = getAppenderTracker().find("ifThenDefault");
-        assertNotNull(appender);
-        ListAppender<ILoggingEvent> listAppender = (ListAppender<ILoggingEvent>) appender;
-        List<ILoggingEvent> eventList = listAppender.list;
-        assertEquals(1, listAppender.list.size());
-        assertEquals(msg, eventList.get(0).getMessage());
-        checker.isWarningOrErrorFree(0);
+        logger.debug("nestedWithinIfThen");
+        assertNull(root.getAppender("SIFT"));
+        assertConditionRefused();
+    }
+
+    private void assertConditionRefused() {
+        assertTrue(checker.containsMatch(Status.ERROR, IfModelHandler.JANINO_CONDITION_DISABLED_MSG));
     }
 }

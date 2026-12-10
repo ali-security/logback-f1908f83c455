@@ -26,6 +26,7 @@ import ch.qos.logback.core.joran.action.Action;
 import ch.qos.logback.core.joran.action.PropertyAction;
 import ch.qos.logback.core.joran.conditional.ElseAction;
 import ch.qos.logback.core.joran.conditional.IfAction;
+import ch.qos.logback.core.joran.conditional.PropertyEvalScriptBuilder;
 import ch.qos.logback.core.joran.conditional.ThenAction;
 import ch.qos.logback.core.joran.spi.ElementSelector;
 import ch.qos.logback.core.joran.spi.JoranException;
@@ -37,6 +38,7 @@ import ch.qos.logback.core.model.conditional.IfModel;
 import ch.qos.logback.core.model.conditional.ThenModel;
 import ch.qos.logback.core.model.processor.DefaultProcessor;
 import ch.qos.logback.core.model.processor.ImplicitModelHandler;
+import ch.qos.logback.core.model.processor.ModelInterpretationContext;
 import ch.qos.logback.core.model.processor.NOPModelHandler;
 import ch.qos.logback.core.model.processor.PropertyModelHandler;
 import ch.qos.logback.core.model.processor.conditional.ElseModelHandler;
@@ -51,8 +53,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
 
-import java.io.IOException;
+import javax.xml.parsers.DocumentBuilderFactory;
+import java.io.File;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Stack;
@@ -70,6 +75,7 @@ public class IfThenElseTest {
     String val1 = "val1";
     String sysKey = "sysKey";
     String dynaKey = "dynaKey";
+    static final String SIDE_EFFECT_KEY = "cve_2026_13006_side_effect";
 
     @BeforeEach
     public void setUp() throws Exception {
@@ -113,83 +119,125 @@ public class IfThenElseTest {
     public void tearDown() throws Exception {
         StatusPrinter.printIfErrorsOccured(context);
         System.clearProperty(sysKey);
+        System.clearProperty(SIDE_EFFECT_KEY);
     }
+
+    // CVE-2026-13006: every Janino-evaluated <if condition> is refused and neither branch runs.
 
     @Test
     public void ifWithNew() throws JoranException {
         context.putProperty(ki1, val1);
-        simpleConfigurator.doConfigure(CONDITIONAL_DIR_PREFIX + "ifNew.xml");
-        Assertions.assertTrue(checker.containsMatch(Status.ERROR, IfModelHandler.NEW_OPERATOR_DISALLOWED_MSG));
-        Assertions.assertTrue(checker.containsMatch(Status.ERROR, IfModelHandler.NEW_OPERATOR_DISALLOWED_SEE));
-        verifyConfig(new String[] { "BEGIN", "END" });
+        assertConditionRefused("ifNew.xml");
     }
 
     @Test
     public void ifWithExec() throws JoranException {
         context.putProperty(ki1, val1);
-        simpleConfigurator.doConfigure(CONDITIONAL_DIR_PREFIX + "ifWithExec.xml");
-        checker.containsException(org.codehaus.commons.compiler.CompileException.class);
-        checker.containsMatch(Status.ERROR, "Failed to parse condition");
+        assertConditionRefused("ifWithExec.xml");
     }
 
     @Test
-    public void whenContextPropertyIsSet_IfThenBranchIsEvaluated() throws JoranException {
+    public void whenContextPropertyIsSet_NeitherBranchIsEvaluated() throws JoranException {
         context.putProperty(ki1, val1);
-        simpleConfigurator.doConfigure(CONDITIONAL_DIR_PREFIX + "if0.xml");
-        verifyConfig(new String[] { "BEGIN", "a", "END" });
+        assertConditionRefused("if0.xml");
     }
 
     @Test
-    public void whenLocalPropertyIsSet_IfThenBranchIsEvaluated() throws JoranException {
-        simpleConfigurator.doConfigure(CONDITIONAL_DIR_PREFIX + "if_localProperty.xml");
-        verifyConfig(new String[] { "BEGIN", "a", "END" });
+    public void whenLocalPropertyIsSet_NeitherBranchIsEvaluated() throws JoranException {
+        assertConditionRefused("if_localProperty.xml");
     }
 
     @Test
-    public void whenNoPropertyIsDefined_ElseBranchIsEvaluated() throws JoranException {
-        simpleConfigurator.doConfigure(CONDITIONAL_DIR_PREFIX + "if0.xml");
-        verifyConfig(new String[] { "BEGIN", "b", "END" });
+    public void whenNoPropertyIsDefined_NeitherBranchIsEvaluated() throws JoranException {
+        assertConditionRefused("if0.xml");
     }
 
     @Test
-    public void whenContextPropertyIsSet_IfThenBranchIsEvaluated_NO_ELSE_DEFINED() throws JoranException {
+    public void whenContextPropertyIsSet_NO_ELSE_DEFINED_ThenBranchIsNotEvaluated() throws JoranException {
         context.putProperty(ki1, val1);
-        simpleConfigurator.doConfigure(CONDITIONAL_DIR_PREFIX + "ifWithoutElse.xml");
-        verifyConfig(new String[] { "BEGIN", "a", "END" });
+        assertConditionRefused("ifWithoutElse.xml");
     }
 
     @Test
-    public void whenNoPropertyIsDefined_IfThenBranchIsNotEvaluated_NO_ELSE_DEFINED() throws JoranException {
-        simpleConfigurator.doConfigure(CONDITIONAL_DIR_PREFIX + "ifWithoutElse.xml");
-        verifyConfig(new String[] { "BEGIN", "END" });
-        Assertions.assertTrue(checker.isErrorFree(0));
+    public void whenNoPropertyIsDefined_NO_ELSE_DEFINED_ThenBranchIsNotEvaluated() throws JoranException {
+        assertConditionRefused("ifWithoutElse.xml");
     }
 
     @Test
     public void nestedIf() throws JoranException {
-        simpleConfigurator.doConfigure(CONDITIONAL_DIR_PREFIX + "nestedIf.xml");
-        //StatusPrinter.print(context);
-        verifyConfig(new String[] { "BEGIN", "a", "c", "END" });
-        Assertions.assertTrue(checker.isErrorFree(0));
+        assertConditionRefused("nestedIf.xml");
     }
 
     @Test
-    public void useNonExistenceOfSystemPropertyToDefineAContextProperty() throws JoranException {
+    public void nonExistenceOfSystemPropertyNoLongerDefinesAContextProperty() throws JoranException {
         Assertions.assertNull(System.getProperty(sysKey));
         Assertions.assertNull(context.getProperty(dynaKey));
         simpleConfigurator.doConfigure(CONDITIONAL_DIR_PREFIX + "ifSystem.xml");
-        System.out.println(dynaKey + "=" + context.getProperty(dynaKey));
-        Assertions.assertNotNull(context.getProperty(dynaKey));
+        Assertions.assertTrue(checker.containsMatch(Status.ERROR, IfModelHandler.JANINO_CONDITION_DISABLED_MSG));
+        Assertions.assertNull(context.getProperty(dynaKey));
     }
 
     @Test
     public void noContextPropertyShouldBeDefinedIfSystemPropertyExists() throws JoranException {
         System.setProperty(sysKey, "a");
         Assertions.assertNull(context.getProperty(dynaKey));
-        System.out.println("before " + dynaKey + "=" + context.getProperty(dynaKey));
         simpleConfigurator.doConfigure(CONDITIONAL_DIR_PREFIX + "ifSystem.xml");
-        System.out.println(dynaKey + "=" + context.getProperty(dynaKey));
         Assertions.assertNull(context.getProperty(dynaKey));
+    }
+
+    // CVE-2026-13006: conditions slipping past the former contains("new ") check must never reach Janino.
+
+    @Test
+    public void ifWithNewFollowedByTabNeverReachesJanino() throws Exception {
+        assertBypassingConditionRefused("ifNewTab.xml");
+    }
+
+    @Test
+    public void ifWithNewFollowedByNewlineNeverReachesJanino() throws Exception {
+        assertBypassingConditionRefused("ifNewNewline.xml");
+    }
+
+    @Test
+    public void ifWithNewFollowedByCommentNeverReachesJanino() throws Exception {
+        assertBypassingConditionRefused("ifNewComment.xml");
+    }
+
+    @Test
+    public void ifWithUnicodeEscapedNewNeverReachesJanino() throws Exception {
+        assertBypassingConditionRefused("ifNewUnicodeEscape.xml");
+    }
+
+    private void assertBypassingConditionRefused(String configFile) throws Exception {
+        String conditionStr = readIfCondition(configFile);
+        // the payload is not caught by the former contains("new ") filter
+        Assertions.assertFalse(conditionStr.contains("new "));
+        Assertions.assertNull(System.getProperty(SIDE_EFFECT_KEY));
+
+        simpleConfigurator.doConfigure(CONDITIONAL_DIR_PREFIX + configFile);
+        // the side effect embedded in the condition never happens and neither branch runs
+        Assertions.assertNull(System.getProperty(SIDE_EFFECT_KEY));
+        Assertions.assertTrue(checker.containsMatch(Status.ERROR, IfModelHandler.JANINO_CONDITION_DISABLED_MSG));
+        Assertions.assertTrue(checker.containsMatch(Status.ERROR, IfModelHandler.JANINO_CONDITION_DISABLED_SEE));
+        verifyConfig(new String[] { "BEGIN", "END" });
+
+        // control: the very same payload, once compiled by Janino, does execute its side effect
+        PropertyEvalScriptBuilder pesb = new PropertyEvalScriptBuilder(new ModelInterpretationContext(context));
+        pesb.setContext(context);
+        Assertions.assertTrue(pesb.build(conditionStr).evaluate());
+        Assertions.assertEquals("pwned", System.getProperty(SIDE_EFFECT_KEY));
+    }
+
+    private String readIfCondition(String configFile) throws Exception {
+        Document document = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                .parse(new File(CONDITIONAL_DIR_PREFIX + configFile));
+        return ((Element) document.getElementsByTagName("if").item(0)).getAttribute("condition");
+    }
+
+    private void assertConditionRefused(String configFile) throws JoranException {
+        simpleConfigurator.doConfigure(CONDITIONAL_DIR_PREFIX + configFile);
+        Assertions.assertTrue(checker.containsMatch(Status.ERROR, IfModelHandler.JANINO_CONDITION_DISABLED_MSG));
+        Assertions.assertTrue(checker.containsMatch(Status.ERROR, IfModelHandler.JANINO_CONDITION_DISABLED_SEE));
+        verifyConfig(new String[] { "BEGIN", "END" });
     }
 
     private void verifyConfig(String[] expected) {
